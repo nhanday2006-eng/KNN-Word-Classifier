@@ -16,6 +16,16 @@ ENV/
 *.swp
 *.swo
 
+# AI Agent skills & local design system temp files
+.agents/
+.agent/
+design-system/
+
+# Temporary / log files
+*.tmp
+*.bak
+*.log
+
 # OS generated files
 .DS_Store
 Thumbs.db

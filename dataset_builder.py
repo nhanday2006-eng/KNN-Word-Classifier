@@ -1,12 +1,14 @@
+# -*- coding: utf-8 -*-
 """
-dataset_builder.py
-Trích xuất tự động và cân bằng 3000 cặp từ tiếng Anh từ WordNet và kho từ vựng cốt lõi:
-- 1000 cặp Trái nghĩa (Antonyms) - Nhãn 0
-- 1000 cặp Đồng nghĩa (Synonyms) - Nhãn 1
-- 1000 cặp Không liên quan (Unrelated) - Nhãn 2
-
-Tích hợp danh sách các cặp từ thông dụng cốt lõi và từ điển đời thường (Everyday Commonsense Lexicon),
-bao gồm cả biến thể chính tả UK/US, và ưu tiên các synset phổ biến đầu tiên để tránh các nghĩa bóng hiếm gặp.
+================================================================================
+FILE: dataset_builder.py
+NHIỆM VỤ: Tự động quét cơ sở dữ liệu từ điển WordNet và Từ điển Đời thường
+          để xây dựng bộ dữ liệu cân bằng gồm 3000 cặp từ tiếng Anh:
+            - 1000 cặp Trái nghĩa (Antonyms)   -> Nhãn 0
+            - 1000 cặp Đồng nghĩa (Synonyms)   -> Nhãn 1
+            - 1000 cặp Không liên quan (Unrelated) -> Nhãn 2
+          Sau đó lưu bộ dữ liệu vào file 'data/dataset.csv'.
+================================================================================
 """
 
 import os
@@ -31,6 +33,7 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
+# Bảng ánh xạ từ nhãn số sang tên tiếng Anh dễ hiểu
 LABEL_NAMES = {
     0: "Antonym",
     1: "Synonym",
@@ -86,20 +89,15 @@ CORE_SYNONYMS = [
     ("famous", "renowned"), ("kind", "generous"), ("brave", "fearless"), ("neat", "tidy")
 ]
 
-# 3. Danh sách cặp từ không liên quan cốt lõi (Bao gồm cả các cặp từ cùng nhóm sự vật / Coordinate Terms)
+# 3. Danh sách cặp từ không liên quan cốt lõi (gồm cả các từ cùng nhóm đồ vật/động vật)
 CORE_UNRELATED = [
-    # Nhóm kiểm thử quan trọng (Coordinate Terms & Unrelated)
     ("tall", "apple"), ("hot", "computer"), ("apple", "banana"), ("table", "chair"),
     ("dog", "cat"), ("car", "bicycle"), ("pizza", "music"),
-
-    # Các cặp cùng nhóm thực thể (Co-hyponyms nhưng không đồng nghĩa)
     ("shirt", "pants"), ("coffee", "tea"), ("pen", "pencil"), ("hammer", "wrench"),
     ("bus", "train"), ("orange", "lemon"), ("fork", "spoon"), ("sun", "moon"),
     ("gold", "silver"), ("red", "blue"), ("lion", "tiger"), ("horse", "cow"),
     ("guitar", "piano"), ("doctor", "nurse"), ("ocean", "lake"), ("potato", "tomato"),
     ("knife", "fork"), ("football", "basketball"), ("newspaper", "magazine"),
-
-    # Các cặp hoàn toàn xa nhau
     ("apple", "car"), ("doctor", "hospital"), ("table", "sky"), ("water", "guitar"),
     ("music", "window"), ("river", "clock"), ("chair", "cloud"), ("keyboard", "tree"),
     ("coffee", "mountain"), ("shoe", "cloud"), ("window", "cat"), ("banana", "keyboard"),
@@ -108,183 +106,312 @@ CORE_UNRELATED = [
 ]
 
 
+def _tao_cap_chuan(w1, w2):
+    """
+    Hàm phụ trợ: Đưa cặp từ về chữ thường và sắp xếp theo thứ tự bảng chữ cái
+    để tránh bị lưu trùng cặp đảo ngược nhau (ví dụ: ('big','small') và ('small','big')).
+
+    Đầu vào (Input): w1 (str), w2 (str)
+    Đầu ra (Output): tuple (str, str)
+    """
+    a = w1.lower().strip()
+    b = w2.lower().strip()
+    if a <= b:
+        return (a, b)
+    else:
+        return (b, a)
+
+
 def ensure_nltk_resources():
-    """Tự động kiểm tra và tải tài nguyên WordNet."""
-    for pkg in ["wordnet", "omw-1.4"]:
+    """
+    Kiểm tra xem máy tính đã tải gói dữ liệu WordNet chưa.
+    Nếu chưa có thì tự động tải xuống để chương trình không bị lỗi.
+
+    Đầu vào (Input): Không có.
+    Đầu ra (Output): Không có.
+    """
+    cac_goi = ["wordnet", "omw-1.4"]
+    for goi in cac_goi:
         try:
-            nltk.data.find(f"corpora/{pkg}")
+            nltk.data.find("corpora/" + goi)
         except LookupError:
-            nltk.download(pkg, quiet=True)
+            nltk.download(goi, quiet=True)
 
 
-def is_valid_word(w: str) -> bool:
+def is_valid_word(w):
     """
-    [KIỂM TRA HỢP LỆ]
-    Từ hợp lệ chỉ gồm chữ cái tiếng Anh (a-z), độ dài từ 2 đến 20 ký tự,
-    không chứa số, dấu cách hay ký tự đặc biệt.
+    Kiểm tra một từ có hợp lệ để đưa vào bộ dữ liệu hay không:
+    Chỉ nhận từ toàn chữ cái tiếng Anh (a-z), dài từ 2 đến 20 ký tự.
+
+    Đầu vào (Input): w (str) - Từ cần kiểm tra.
+    Đầu ra (Output): bool (True nếu hợp lệ, False nếu chứa số/dấu cách/ký tự lạ).
     """
-    return bool(w and w.isalpha() and 2 <= len(w) <= 20)
+    if not w:
+        return False
+    if not w.isalpha():
+        return False
+    if len(w) < 2 or len(w) > 20:
+        return False
+    return True
 
 
 def extract_antonyms_wordnet(target_count=1000, initial_set=None):
     """
-    [TRÍCH XUẤT TỪ TRÁI NGHĨA - NHÃN 0]
-    Duyệt qua các Synset trong WordNet, tìm các cặp Lemma có quan hệ antonyms() trực tiếp.
-    Ví dụ: lemma 'tall' -> antonyms() -> lemma 'short'.
+    [TRÍCH XUẤT NHÃN 0 - TỪ TRÁI NGHĨA]
+    Duyệt qua toàn bộ các Synset trong WordNet để tìm các cặp từ có quan hệ antonyms().
+
+    Đầu vào (Input):
+        - target_count (int): Số lượng cặp cần thu thập (mặc định 1000).
+        - initial_set (set): Tập các cặp trái nghĩa cốt lõi nạp sẵn.
+    Đầu ra (Output):
+        - set chứa tối đa target_count cặp từ trái nghĩa.
     """
-    antonyms = set(initial_set or [])
+    antonyms = set()
+    if initial_set is not None:
+        for cap in initial_set:
+            antonyms.add(cap)
+
     for syn in wn.all_synsets():
-        # Ưu tiên các synset chính
         for lem in syn.lemmas():
             w1 = lem.name().lower().strip()
             if not is_valid_word(w1):
                 continue
+
+            # Duyệt các từ trái nghĩa gắn với lemma hiện tại
             for ant in lem.antonyms():
                 w2 = ant.name().lower().strip()
                 if is_valid_word(w2) and w1 != w2:
-                    pair = tuple(sorted([w1, w2]))
-                    antonyms.add(pair)
+                    cap = _tao_cap_chuan(w1, w2)
+                    antonyms.add(cap)
                     if len(antonyms) >= target_count:
                         return antonyms
+
     return antonyms
 
 
 def extract_synonyms_wordnet(target_count=1000, exclude_pairs=None, initial_set=None):
     """
-    [TRÍCH XUẤT TỪ ĐỒNG NGHĨA - NHÃN 1]
-    Duyệt qua các Synset trong WordNet. Mỗi Synset đại diện cho một khái niệm ngữ nghĩa cụ thể.
-    Các từ (lemmas) nằm chung trong cùng 1 Synset chính là các từ đồng nghĩa của nhau.
-    Ví dụ: synset 'big.a.01' chứa cả 'big' và 'large' -> cặp ('big', 'large').
+    [TRÍCH XUẤT NHÃN 1 - TỪ ĐỒNG NGHĨA]
+    Duyệt qua từng Synset trong WordNet; những từ nằm chung trong cùng 1 Synset
+    thì được ghép đôi thành cặp từ đồng nghĩa.
+
+    Đầu vào (Input):
+        - target_count (int): Số lượng cặp cần thu thập (mặc định 1000).
+        - exclude_pairs (set): Tập cặp cần loại trừ để không bị trùng sang nhóm Trái nghĩa.
+        - initial_set (set): Tập các cặp đồng nghĩa cốt lõi nạp sẵn.
+    Đầu ra (Output):
+        - set chứa tối đa target_count cặp từ đồng nghĩa.
     """
     if exclude_pairs is None:
         exclude_pairs = set()
-    synonyms = set(initial_set or [])
+
+    synonyms = set()
+    if initial_set is not None:
+        for cap in initial_set:
+            synonyms.add(cap)
 
     for syn in wn.all_synsets():
-        valid_lemmas = [l.name().lower().strip() for l in syn.lemmas() if is_valid_word(l.name().lower().strip())]
-        unique_lemmas = sorted(list(set(valid_lemmas)))
-        if len(unique_lemmas) >= 2:
-            for i in range(len(unique_lemmas)):
-                for j in range(i + 1, len(unique_lemmas)):
-                    pair = tuple(sorted([unique_lemmas[i], unique_lemmas[j]]))
-                    if pair not in exclude_pairs and pair not in synonyms:
-                        synonyms.add(pair)
+        # Lấy tất cả các từ hợp lệ trong cùng synset hiện tại
+        cac_tu_hop_le = []
+        for lem in syn.lemmas():
+            ten_tu = lem.name().lower().strip()
+            if is_valid_word(ten_tu):
+                if ten_tu not in cac_tu_hop_le:
+                    cac_tu_hop_le.append(ten_tu)
+
+        cac_tu_hop_le.sort()
+
+        # Ghép đôi từng cặp từ trong cùng synset
+        so_tu = len(cac_tu_hop_le)
+        if so_tu >= 2:
+            for i in range(so_tu):
+                for j in range(i + 1, so_tu):
+                    cap = _tao_cap_chuan(cac_tu_hop_le[i], cac_tu_hop_le[j])
+                    if cap not in exclude_pairs and cap not in synonyms:
+                        synonyms.add(cap)
                         if len(synonyms) >= target_count:
                             return synonyms
+
     return synonyms
 
 
 def extract_unrelated_wordnet(vocab_list, target_count=1000, exclude_pairs=None, initial_set=None):
     """
-    [TRÍCH XUẤT TỪ KHÔNG LIÊN QUAN - NHÃN 2]
-    Trích xuất cặp từ không liên quan ngữ nghĩa từ kho từ vựng.
-    Bao gồm cả các cặp từ cùng nhóm sự vật (Coordinate terms như apple-banana, dog-cat),
-    nhưng tuyệt đối kiểm tra không được chung Synset và không được có quan hệ Antonyms/Similar_to.
-    Điều này giúp mô hình k-NN học được ranh giới giữa Đồng nghĩa thật và Cùng nhóm danh mục.
+    [TRÍCH XUẤT NHÃN 2 - TỪ KHÔNG LIÊN QUAN]
+    Ghép ngẫu nhiên hai từ bất kỳ trong kho từ vựng nhưng kiểm tra thật kỹ:
+    chúng không được chung Synset, không có quan hệ Antonym, không có quan hệ Similar_to
+    và không nằm trong Từ điển Đời thường.
+
+    Đầu vào (Input):
+        - vocab_list (list): Danh sách các từ vựng tiếng Anh hợp lệ.
+        - target_count (int): Số lượng cặp cần tạo (mặc định 1000).
+        - exclude_pairs (set): Tập các cặp đã xuất hiện ở nhãn 0 và nhãn 1.
+        - initial_set (set): Tập các cặp không liên quan mẫu nạp sẵn.
+    Đầu ra (Output):
+        - set chứa tối đa target_count cặp từ không liên quan.
     """
     if exclude_pairs is None:
         exclude_pairs = set()
-    unrelated = set(initial_set or [])
-    attempts = 0
-    max_attempts = target_count * 35
 
-    while len(unrelated) < target_count and attempts < max_attempts:
-        attempts += 1
-        w1, w2 = random.sample(vocab_list, 2)
-        pair = tuple(sorted([w1, w2]))
-        if pair in exclude_pairs or pair in unrelated:
+    unrelated = set()
+    if initial_set is not None:
+        for cap in initial_set:
+            unrelated.add(cap)
+
+    so_lan_thu = 0
+    gioi_han_thu = target_count * 35
+
+    while len(unrelated) < target_count and so_lan_thu < gioi_han_thu:
+        so_lan_thu = so_lan_thu + 1
+
+        # Chọn ngẫu nhiên 2 từ khác nhau
+        hai_tu = random.sample(vocab_list, 2)
+        w1 = hai_tu[0]
+        w2 = hai_tu[1]
+
+        cap = _tao_cap_chuan(w1, w2)
+        if cap in exclude_pairs or cap in unrelated:
             continue
-        # Tuyệt đối không nằm trong commonsense lexicon
+
+        # Không được nằm trong danh sách đồng nghĩa/trái nghĩa đời thường
         if is_commonsense_antonym(w1, w2) or is_commonsense_synonym(w1, w2):
             continue
 
-        all_s1 = set(wn.synsets(w1))
-        all_s2 = set(wn.synsets(w2))
-        # Tuyệt đối không được chung synset
-        if all_s1 & all_s2:
+        tap_syn1 = set(wn.synsets(w1))
+        tap_syn2 = set(wn.synsets(w2))
+
+        # Không được chung bất kỳ synset nào
+        if len(tap_syn1 & tap_syn2) > 0:
             continue
 
-        # Không được có quan hệ antonyms trực tiếp
-        has_ant = False
-        for s in all_s1:
-            for lem in s.lemmas():
+        # Không được có quan hệ trái nghĩa trực tiếp trong WordNet
+        co_trai_nghia = False
+        for syn in tap_syn1:
+            for lem in syn.lemmas():
                 for ant in lem.antonyms():
                     if ant.name().lower() == w2:
-                        has_ant = True
+                        co_trai_nghia = True
                         break
-            if has_ant:
+                if co_trai_nghia:
+                    break
+            if co_trai_nghia:
                 break
-        if has_ant:
+
+        if co_trai_nghia:
             continue
 
-        # Không được có quan hệ similar_tos của tính từ
-        sim1 = {st for s in all_s1 for st in s.similar_tos()}
-        if all_s2 & sim1:
+        # Không được có quan hệ similar_tos() giữa 2 từ
+        tap_sim1 = set()
+        for syn in tap_syn1:
+            for st in syn.similar_tos():
+                tap_sim1.add(st)
+
+        if len(tap_syn2 & tap_sim1) > 0:
             continue
 
-        unrelated.add(pair)
+        unrelated.add(cap)
 
     return unrelated
 
 
 def build_or_load_dataset(filepath="data/dataset.csv", n_per_class=1000, random_seed=42):
     """
-    [HÀM ĐIỀU PHỐI DỮ LIỆU CHÍNH]
-    Tạo hoặc nạp dataset 3000 mẫu cân bằng (1000 Antonyms, 1000 Synonyms, 1000 Unrelated).
-    Nếu file CSV đã có sẵn trên đĩa thì đọc lên ngay để tiết kiệm thời gian khởi động.
+    Hàm điều phối chính để tạo bộ dữ liệu 3000 cặp từ cân bằng và lưu ra file CSV.
+
+    Đầu vào (Input):
+        - filepath (str): Đường dẫn file CSV đầu ra.
+        - n_per_class (int): Số mẫu cho mỗi nhãn (mặc định 1000 -> tổng 3000 mẫu).
+        - random_seed (int): Hạt giống ngẫu nhiên để đảm bảo tái lặp kết quả giống nhau.
+    Đầu ra (Output):
+        - pandas.DataFrame chứa các cột: word1, word2, label, label_name.
     """
     ensure_nltk_resources()
 
-    print(f"[Dataset] Đang xây dựng dataset cải tiến ({n_per_class} cặp/nhãn)...")
+    print(f"[Dataset] Đang xây dựng dataset cân bằng ({n_per_class} cặp/nhãn)...")
     random.seed(random_seed)
-    t0 = time.time()
+    thoi_gian_bat_dau = time.time()
 
-    # Khởi tạo tập cốt lõi kết hợp từ điển đời thường & chính tả UK/US
-    core_ant_set = {tuple(sorted([w1.lower(), w2.lower()])) for w1, w2 in CORE_ANTONYMS} | set(COMMONSENSE_ANTONYMS)
-    core_syn_set = {tuple(sorted([w1.lower(), w2.lower()])) for w1, w2 in CORE_SYNONYMS} | set(COMMONSENSE_SYNONYMS) | set(UK_US_PAIRS)
-    core_unrel_set = {tuple(sorted([w1.lower(), w2.lower()])) for w1, w2 in CORE_UNRELATED}
+    # Gom các tập hạt giống cốt lõi bằng vòng lặp for rõ ràng
+    core_ant_set = set()
+    for w1, w2 in CORE_ANTONYMS:
+        core_ant_set.add(_tao_cap_chuan(w1, w2))
+    for cap in COMMONSENSE_ANTONYMS:
+        core_ant_set.add(cap)
 
-    # 1. Trích xuất Antonyms
+    core_syn_set = set()
+    for w1, w2 in CORE_SYNONYMS:
+        core_syn_set.add(_tao_cap_chuan(w1, w2))
+    for cap in COMMONSENSE_SYNONYMS:
+        core_syn_set.add(cap)
+    for cap in UK_US_PAIRS:
+        core_syn_set.add(cap)
+
+    core_unrel_set = set()
+    for w1, w2 in CORE_UNRELATED:
+        core_unrel_set.add(_tao_cap_chuan(w1, w2))
+
+    # 1. Trích xuất 1000 cặp Trái nghĩa (Label 0)
     ant_pairs = extract_antonyms_wordnet(target_count=n_per_class, initial_set=core_ant_set)
     print(f"  + Trích xuất {len(ant_pairs)} cặp Antonyms (Label 0)")
 
-    # 2. Trích xuất Synonyms
+    # 2. Trích xuất 1000 cặp Đồng nghĩa (Label 1)
     syn_pairs = extract_synonyms_wordnet(target_count=n_per_class, exclude_pairs=ant_pairs, initial_set=core_syn_set)
     print(f"  + Trích xuất {len(syn_pairs)} cặp Synonyms (Label 1)")
 
-    # 3. Trích xuất Unrelated
+    # 3. Gom từ vựng đã biết để ghép cặp Không liên quan (Label 2)
     known_pairs = ant_pairs | syn_pairs
     vocab = set()
     for w1, w2 in known_pairs:
         vocab.add(w1)
         vocab.add(w2)
-    vocab_list = list(vocab)
+    vocab_list = sorted(list(vocab))
 
-    unrelated_pairs = extract_unrelated_wordnet(vocab_list, target_count=n_per_class, exclude_pairs=known_pairs, initial_set=core_unrel_set)
+    unrelated_pairs = extract_unrelated_wordnet(
+        vocab_list,
+        target_count=n_per_class,
+        exclude_pairs=known_pairs,
+        initial_set=core_unrel_set
+    )
     print(f"  + Trích xuất {len(unrelated_pairs)} cặp Unrelated (Label 2)")
 
-    # 4. Gộp thành DataFrame
-    rows = []
-    for w1, w2 in list(ant_pairs)[:n_per_class]:
-        rows.append({"word1": w1, "word2": w2, "label": 0, "label_name": LABEL_NAMES[0]})
-    for w1, w2 in list(syn_pairs)[:n_per_class]:
-        rows.append({"word1": w1, "word2": w2, "label": 1, "label_name": LABEL_NAMES[1]})
-    for w1, w2 in list(unrelated_pairs)[:n_per_class]:
-        rows.append({"word1": w1, "word2": w2, "label": 2, "label_name": LABEL_NAMES[2]})
+    # 4. Đóng gói toàn bộ dữ liệu thành bảng DataFrame
+    danh_sach_dong = []
 
-    df = pd.DataFrame(rows)
+    ds_ant = sorted(list(ant_pairs))[:n_per_class]
+    for w1, w2 in ds_ant:
+        danh_sach_dong.append({"word1": w1, "word2": w2, "label": 0, "label_name": LABEL_NAMES[0]})
+
+    ds_syn = sorted(list(syn_pairs))[:n_per_class]
+    for w1, w2 in ds_syn:
+        danh_sach_dong.append({"word1": w1, "word2": w2, "label": 1, "label_name": LABEL_NAMES[1]})
+
+    ds_unrel = sorted(list(unrelated_pairs))[:n_per_class]
+    for w1, w2 in ds_unrel:
+        danh_sach_dong.append({"word1": w1, "word2": w2, "label": 2, "label_name": LABEL_NAMES[2]})
+
+    df = pd.DataFrame(danh_sach_dong)
+    # Xáo trộn ngẫu nhiên các dòng để mô hình không học theo thứ tự nhãn
     df = df.sample(frac=1.0, random_state=random_seed).reset_index(drop=True)
 
-    os.makedirs(os.path.dirname(filepath), exist_ok=True)
+    # Chuẩn hóa đường dẫn đầu ra theo thư mục chứa script nếu dùng đường dẫn tương đối
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    if not os.path.isabs(filepath):
+        filepath = os.path.join(base_dir, filepath)
+
+    # Lưu ra file CSV
+    thu_muc_cha = os.path.dirname(filepath)
+    if thu_muc_cha:
+        os.makedirs(thu_muc_cha, exist_ok=True)
     df.to_csv(filepath, index=False, encoding="utf-8")
-    print(f"[Dataset] Hoàn tất lưu {len(df)} mẫu vào '{filepath}' trong {time.time() - t0:.2f}s!")
+
+    thoi_gian_chay = time.time() - thoi_gian_bat_dau
+    print(f"[Dataset] Hoàn tất lưu {len(df)} mẫu vào '{filepath}' trong {thoi_gian_chay:.2f}s!")
     return df
 
 
 if __name__ == "__main__":
-    df = build_or_load_dataset()
+    df_ket_qua = build_or_load_dataset()
     print("\nPhân bố nhãn:")
-    print(df["label_name"].value_counts())
+    print(df_ket_qua["label_name"].value_counts())
     print("\n5 mẫu đầu tiên:")
-    print(df.head())
-    print("\nKiểm tra tall-short:", df[(df['word1'] == 'short') & (df['word2'] == 'tall') | (df['word1'] == 'tall') & (df['word2'] == 'short')])
+    print(df_ket_qua.head())

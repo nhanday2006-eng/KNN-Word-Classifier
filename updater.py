@@ -30,8 +30,20 @@ DEFAULT_REPO_URL = "https://github.com/nhanday2006-eng/KNN-Word-Classifier"
 CONFIG_FILE = "repo_config.txt"
 VERSION_FILE = "version.txt"
 OVERWRITE_EXTENSIONS = {
-    ".py", ".pkl", ".csv", ".png", ".md", ".bat", ".sh", ".txt", ".gitignore", ".json"
+    ".py", ".pkl", ".csv", ".png", ".md", ".bat", ".sh", ".txt", ".gitignore", ".gitattributes", ".json"
 }
+
+
+def _find_git_bin() -> str:
+    """Tìm lệnh git trên cả Linux, macOS và Windows."""
+    git_cmd = shutil.which("git")
+    if git_cmd:
+        return git_cmd
+    if sys.platform == "win32":
+        win_git = r"C:\Program Files\Git\cmd\git.exe"
+        if os.path.exists(win_git):
+            return win_git
+    return "git"
 
 
 def parse_version_tuple(v_str: str) -> tuple:
@@ -137,13 +149,15 @@ def update_from_github(repo_url=None, target_dir=None, log_fn=None) -> dict:
 
     git_dir = os.path.join(target_dir, ".git")
 
+    git_bin = _find_git_bin()
+
     # =========================================================================
     # CHỐT AN TOÀN 1: KIỂM TRA THAY ĐỔI LOCAL NẾU DÙNG GIT
     # =========================================================================
     if os.path.isdir(git_dir):
         try:
             status_res = subprocess.run(
-                ["git", "status", "--porcelain"],
+                [git_bin, "status", "--porcelain"],
                 cwd=target_dir,
                 capture_output=True,
                 text=True,
@@ -196,9 +210,9 @@ def update_from_github(repo_url=None, target_dir=None, log_fn=None) -> dict:
     if os.path.isdir(git_dir):
         log("Đang cập nhật bằng Git CLI...")
         try:
-            fetch_res = subprocess.run(["git", "fetch", "--all"], cwd=target_dir, capture_output=True, text=True, timeout=30)
+            fetch_res = subprocess.run([git_bin, "fetch", "--all"], cwd=target_dir, capture_output=True, text=True, timeout=30)
             if fetch_res.returncode == 0:
-                reset_res = subprocess.run(["git", "reset", "--hard", "origin/main"], cwd=target_dir, capture_output=True, text=True, timeout=30)
+                reset_res = subprocess.run([git_bin, "reset", "--hard", "origin/main"], cwd=target_dir, capture_output=True, text=True, timeout=30)
                 if reset_res.returncode == 0:
                     msg = f"Đã cập nhật thành công lên phiên bản {remote_ver_str} qua Git!"
                     log(msg)
@@ -254,10 +268,16 @@ def update_from_github(repo_url=None, target_dir=None, log_fn=None) -> dict:
 
             for f in files:
                 ext = os.path.splitext(f)[1].lower()
-                if ext in OVERWRITE_EXTENSIONS or f in ("Start_Tool.bat", "start_tool.sh", ".gitignore"):
+                if ext in OVERWRITE_EXTENSIONS or f in ("Start_Tool.bat", "Start_Tool.sh", "start_tool.sh", ".gitignore", ".gitattributes"):
                     src_file = os.path.join(root, f)
                     dest_file = os.path.join(dest_dir, f)
                     shutil.copy2(src_file, dest_file)
+                    # Cấp lại quyền thực thi cho file .sh trên Linux/macOS khi tải qua ZIP
+                    if os.name == "posix" and ext == ".sh":
+                        try:
+                            os.chmod(dest_file, os.stat(dest_file).st_mode | 0o111)
+                        except Exception:
+                            pass
                     updated_count += 1
 
         msg = f"Đã cập nhật thành công lên bản {remote_ver_str} ({updated_count} tệp được ghi đè)!"

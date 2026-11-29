@@ -1,0 +1,5 @@
+# Ep kieu xuong dong chuan cho cac script da nen tang
+*.sh text eol=lf
+*.bat text eol=crlf
+*.py text eol=lf
+*.md text eol=lf
